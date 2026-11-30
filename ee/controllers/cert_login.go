@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/casdoor/casdoor/conf"
-	"github.com/casdoor/casdoor/controllers"
 	"github.com/casdoor/casdoor/ee"
 	"github.com/casdoor/casdoor/ee/tlsserver"
 	"github.com/casdoor/casdoor/util"
@@ -124,9 +123,7 @@ func (c *ApiController) LoginByCert() {
 	query.Del("certLoginToken")
 	query.Del("certLoginError")
 	if err != nil {
-		resp := &controllers.Response{Status: "error", Msg: err.Error()}
-		c.LocalizeEditionError(resp)
-		query.Set("certLoginError", resp.Msg)
+		query.Set("certLoginError", err.Error())
 	} else {
 		query.Set("certLoginToken", ticket)
 	}
@@ -168,14 +165,5 @@ func (c *ApiController) GetTlsListeners() {
 	}
 
 	statuses := tlsserver.GetStatuses()
-	for _, status := range statuses {
-		if status.Error == "" {
-			continue
-		}
-		resp := &controllers.Response{Status: "error", Msg: status.Error}
-		c.LocalizeEditionError(resp)
-		status.Error = resp.Msg
-		status.Code = resp.Code
-	}
 	c.ResponseOk(statuses)
 }

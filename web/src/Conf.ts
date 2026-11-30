@@ -48,8 +48,8 @@ const EditionThemeDefaults: Record<string, typeof ThemeDefault> = {
   },
 };
 
-// "Community", "Commercial" or "Enterprise", from the license the backend runs with
-export let Edition = "Community";
+// This deployment provides the enterprise edition before and after loading backend config.
+export let Edition = "Enterprise";
 
 export function getThemeDefault() {
   return EditionThemeDefaults[Edition] ?? ThemeDefault;
@@ -64,8 +64,8 @@ export let MaxItemsForFlatMenu = 7;
 export let ThemeShowcase = false;
 export let MarketplaceUrl = "https://cdn.jsdelivr.net/gh/casdoor/casdoor-integrations@dist";
 
-// An on-premise license was sold by contract: its console does not offer the higher editions
-export let HideUpgrades = false;
+// The self-hosted enterprise console does not offer a cloud plan upgrade.
+export let HideUpgrades = true;
 
 // A hosted instance of Casdoor Cloud: its upgrade offers lead to the change of its plan in the console of Casdoor Cloud
 export let UpgradeUrl = "";

@@ -19,7 +19,7 @@ import "sync/atomic"
 // showCloudPromotion mirrors the global setting of the same name, which lives in the database this package cannot read
 var showCloudPromotion atomic.Bool
 
-// getEdition is set by the edition package, which reads the license through this package
+// getEdition is set by the edition package without reading deployment credentials.
 var getEdition func() string
 
 func SetEditionGetter(getter func() string) {
@@ -137,15 +137,12 @@ func GetWebConfig() *WebConfig {
 		config.EditionDemoUrls = GetConfigString("editionDemoUrls")
 	}
 
-	config.Edition = "Community"
+	config.Edition = "Enterprise"
 	if getEdition != nil {
 		config.Edition = getEdition()
 	}
 
-	// a licensed deployment has already bought Casdoor, so it is not shown the hosted offering,
-	// while the demo sites keep it in every edition
-	// an on-premise license was sold by contract, its console does not offer the higher editions; the demo sites always do
-	// and a self-hosted community edition does not offer them until a global admin turns on the promotion
+	// The self-hosted enterprise console hides plan offers; demo showcases may display them.
 	config.HideUpgrades = !config.ThemeShowcase &&
 		((getHideUpgrades != nil && getHideUpgrades()) || (config.Edition == "Community" && !showCloudPromotion.Load()))
 

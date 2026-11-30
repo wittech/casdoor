@@ -31,7 +31,6 @@ import (
 	"github.com/casdoor/casdoor/radius"
 	"github.com/casdoor/casdoor/routers"
 	"github.com/casdoor/casdoor/service"
-	"github.com/casdoor/casdoor/upgrade"
 	"github.com/casdoor/casdoor/util"
 )
 
@@ -44,8 +43,6 @@ func main() {
 }
 
 func runServer() {
-	upgrade.CheckPendingUpgrade()
-
 	web.BConfig.WebConfig.Session.SessionOn = true
 	web.BConfig.WebConfig.Session.SessionName = "casdoor_session_id"
 	if redisConfig := conf.GetRedisConfig(); redisConfig == nil {

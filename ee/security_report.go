@@ -259,18 +259,12 @@ func GetSecurityReportDocx(owner string, from time.Time, to time.Time, isMonth b
 	d.StyledParagraph("", "center", object.DocxRun(orgName, true, "2E5597", 32))
 	d.StyledParagraph("Spacer", "", "")
 
-	license := edition.GetLicenseInfo()
-	licensee := "-"
-	if license.Licensee != "" {
-		licensee = license.Licensee
-	}
 	cover := [][]object.DocxCell{
 		{{Text: t.pick("组织", "Organization"), Bold: true}, {Text: fmt.Sprintf("%s (%s)", orgName, owner)}},
 		{{Text: t.pick("统计周期", "Period"), Bold: true}, {Text: period}},
 		{{Text: t.pick("对比周期", "Compared with"), Bold: true}, {Text: fmt.Sprintf("%s ~ %s", prevFrom.Format("2006-01-02"), prevTo.AddDate(0, 0, -1).Format("2006-01-02"))}},
 		{{Text: t.pick("生成时间", "Generated"), Bold: true}, {Text: now.Format("2006-01-02 15:04:05 (UTC-07:00)")}},
-		{{Text: t.pick("授权单位", "Licensed to"), Bold: true}, {Text: licensee}},
-		{{Text: t.pick("产品版本", "Edition"), Bold: true}, {Text: "Casdoor " + license.Edition}},
+		{{Text: t.pick("产品版本", "Edition"), Bold: true}, {Text: "Casdoor " + edition.Get()}},
 	}
 	d.Table(nil, []int{28, 72}, cover)
 	d.Note(t.pick("本报告由 Casdoor 根据该组织的审计日志、登录记录和配置自动生成，数字以生成时数据库中的记录为准。",

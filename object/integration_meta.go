@@ -241,7 +241,7 @@ func FetchMarketplaceFileWithTimeout(fileUrl string, withLicense bool, timeout t
 	if withLicense {
 		license := edition.GetLicenseText()
 		if license == "" {
-			return nil, edition.Require(edition.Commercial, edition.FeaturePaidIntegrations)
+			return nil, fmt.Errorf("the remote Marketplace requires a download credential for this integration")
 		}
 		req.Header.Set(licenseHeader, license)
 	}

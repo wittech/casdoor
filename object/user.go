@@ -61,6 +61,16 @@ func InitUserManager() {
 }
 
 type User struct {
+	// Read-only XORM mappings keep older API payloads and AllCols updates from
+	// resetting PrivChat state. userInsert supplies UserType and QrKey on creation;
+	// the other extensions remain database-owned.
+	UserId           int64                  `xorm:"bigint unique <-" json:"userId"`
+	UserType         int16                  `xorm:"smallint default 0 <-" json:"userType"`
+	PrivacySettings  map[string]interface{} `xorm:"jsonb <-" json:"privacySettings"`
+	SyncVersion      int64                  `xorm:"bigint <-" json:"syncVersion"`
+	BusinessSystemId string                 `xorm:"varchar(64) <-" json:"businessSystemId"`
+	QrKey            string                 `xorm:"varchar(64) <-" json:"qrKey"`
+
 	Owner       string `xorm:"varchar(100) notnull pk" json:"owner"`
 	Name        string `xorm:"varchar(255) notnull pk" json:"name"`
 	CreatedTime string `xorm:"varchar(100) index" json:"createdTime"`
@@ -73,13 +83,13 @@ type User struct {
 	Password             string     `xorm:"varchar(150)" json:"password"`
 	PasswordSalt         string     `xorm:"varchar(100)" json:"passwordSalt"`
 	PasswordType         string     `xorm:"varchar(100)" json:"passwordType"`
-	DisplayName          string     `xorm:"varchar(100)" json:"displayName"`
+	DisplayName          string     `xorm:"varchar(128)" json:"displayName"`
 	FirstName            string     `xorm:"varchar(100)" json:"firstName"`
 	LastName             string     `xorm:"varchar(100)" json:"lastName"`
 	Avatar               string     `xorm:"text" json:"avatar"`
 	AvatarType           string     `xorm:"varchar(100)" json:"avatarType"`
 	PermanentAvatar      string     `xorm:"varchar(500)" json:"permanentAvatar"`
-	Email                string     `xorm:"varchar(100) index" json:"email"`
+	Email                string     `xorm:"varchar(255) index" json:"email"`
 	EmailVerified        bool       `json:"emailVerified"`
 	Phone                string     `xorm:"varchar(100) index" json:"phone"`
 	CountryCode          string     `xorm:"varchar(6)" json:"countryCode"`
@@ -1276,7 +1286,7 @@ func AddUser(user *User, lang string) (bool, error) {
 		user.Name = strings.ToLower(user.Name)
 	}
 
-	affected, err := ormer.Engine.Insert(user)
+	affected, err := insertUsersWithDefaults(ormer.Engine, []*User{user})
 	if err != nil {
 		return false, err
 	}
@@ -1332,7 +1342,7 @@ func AddUsers(users []*User) (bool, error) {
 		}
 	}
 
-	affected, err := ormer.Engine.Insert(users)
+	affected, err := insertUsersWithDefaults(ormer.Engine, users)
 	if err != nil {
 		if !strings.Contains(err.Error(), "Duplicate entry") {
 			return false, err

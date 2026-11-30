@@ -3,7 +3,6 @@ import * as Cookie from "cookie";
 import {Outlet} from "react-router-dom";
 import {SidebarInset, SidebarProvider} from "@/components/ui/sidebar";
 import {EnableMfaNotification} from "@/components/auth/EnableMfaNotification";
-import {LicenseBanner} from "@/components/common/EditionNotice";
 import {DelegatedAdminBanner} from "@/ee/components/common/DelegatedAdminBanner";
 import {CommandPalette, useCommandPalette} from "@/components/common/CommandPalette";
 import {ConsoleTour} from "@/components/common/ConsoleTour";
@@ -92,7 +91,6 @@ export function AppLayout() {
         <AppSidebar />
         <SidebarInset className="min-h-0 overflow-hidden">
           <Header onOpenPalette={() => palette.setOpen(true)} />
-          <LicenseBanner />
           <DelegatedAdminBanner />
           <main className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
             <div className="mx-auto w-full max-w-[1600px] p-4 md:p-6">

@@ -554,7 +554,7 @@ func initDefinedUser(user *User, raw json.RawMessage) {
 	if user.Properties == nil {
 		user.Properties = make(map[string]string)
 	}
-	_, err = AddUser(user, "en")
+	_, err = AddUser(user, "zh")
 	if err != nil {
 		panic(err)
 	}

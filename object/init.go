@@ -145,7 +145,7 @@ func initBuiltInOrganization() bool {
 		DisplayName:        "Built-in Organization",
 		WebsiteUrl:         "https://example.com",
 		Favicon:            fmt.Sprintf("%s/img/casbin/favicon.ico", conf.GetConfigString("staticBaseUrl")),
-		PasswordType:       "bcrypt",
+		PasswordType:       "pbkdf2-sm3",
 		PasswordOptions:    []string{"AtLeast6"},
 		CountryCodes:       []string{"US", "ES", "FR", "DE", "GB", "CN", "JP", "KR", "VN", "ID", "SG", "IN"},
 		DefaultAvatar:      fmt.Sprintf("%s/img/casbin.svg", conf.GetConfigString("staticBaseUrl")),
@@ -154,7 +154,7 @@ func initBuiltInOrganization() bool {
 		UserTypes:          []string{},
 		Tags:               []string{},
 		Languages:          []string{"en", "es", "fr", "de", "ja", "zh", "vi", "pt", "tr", "pl", "uk"},
-		InitScore:          2000,
+		InitScore:          0,
 		AccountItems:       GetDefaultAccountItems(),
 		EnableSoftDeletion: false,
 		IsProfilePublic:    false,
@@ -188,13 +188,13 @@ func initBuiltInUser() {
 		Password:          getInitAdminPassword(),
 		DisplayName:       "Admin",
 		Avatar:            fmt.Sprintf("%s/img/casbin.svg", conf.GetConfigString("staticBaseUrl")),
-		Email:             "admin@example.com",
-		Phone:             "12345678910",
-		CountryCode:       "US",
+		Email:             "",
+		Phone:             "",
+		CountryCode:       "CN",
 		Address:           []string{},
 		Affiliation:       "Example Inc.",
 		Tag:               "staff",
-		Score:             2000,
+		Score:             0,
 		Ranking:           1,
 		IsAdmin:           true,
 		IsForbidden:       false,
@@ -205,7 +205,7 @@ func initBuiltInUser() {
 		CreatedIp:         "127.0.0.1",
 		Properties:        make(map[string]string),
 	}
-	_, err = AddUser(user, "en")
+	_, err = AddUser(user, "zh")
 	if err != nil {
 		panic(err)
 	}

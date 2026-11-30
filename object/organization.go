@@ -404,7 +404,7 @@ func AddOrganization(organization *Organization) (bool, error) {
 
 	organization.Owner = "admin"
 	if organization.PasswordType == "" {
-		organization.PasswordType = "bcrypt"
+		organization.PasswordType = "pbkdf2-sm3"
 	}
 
 	organization.hashMasterPassword()

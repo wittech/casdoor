@@ -371,7 +371,7 @@ func addFederatedUser(application *Application, username string, claims jwt.MapC
 	}
 	application.ApplySignupApproval(user)
 
-	affected, addErr := AddUser(user, "en")
+	affected, addErr := AddUser(user, "zh")
 	if addErr != nil || !affected {
 		existedUser, err := GetUserByFields(application.Organization, username)
 		if err != nil {

@@ -62,11 +62,7 @@ type Setting struct {
 	// trusted HTML (scripts, styles, meta tags) put into the <head> of every page of every organization
 	HeadHtml string `xorm:"mediumtext" json:"headHtml"`
 
-	// identifies this Casdoor (its database) to the license server, generated once and never edited
-	InstanceId string `xorm:"varchar(100)" json:"instanceId"`
-
-	// the license the hosting provider keeps in the database of a hosted instance, used when the "license" config
-	// item is empty and picked up within a minute of a change; never sent to or saved from the console
+	// Optional credential for remote Marketplace downloads; never controls the local edition.
 	License string `xorm:"mediumtext" json:"-"`
 }
 
@@ -116,7 +112,6 @@ func UpdateSetting(setting *Setting) (bool, error) {
 	setting.Name = settingName
 	setting.CreatedTime = oldSetting.CreatedTime
 	setting.UpdatedTime = util.GetCurrentTime()
-	setting.InstanceId = oldSetting.InstanceId
 	setting.License = oldSetting.License
 
 	affected, err := ormer.Engine.ID(core.PK{settingOwner, settingName}).AllCols().Update(setting)
@@ -203,7 +198,7 @@ func (setting *Setting) apply() {
 	updatedTime, _ := time.Parse(time.RFC3339, setting.UpdatedTime)
 	currentHeadHtml.Store(&headHtmlState{html: setting.HeadHtml, updatedTime: updatedTime})
 
-	edition.SetStoredLicense(setting.License)
+	edition.SetMarketplaceLicense(setting.License)
 }
 
 func GetDefaultEmailProvider() (*Provider, error) {
@@ -246,7 +241,6 @@ func initBuiltInSetting() *Setting {
 // another Casdoor instance sharing the same database also takes effect here
 func InitSetting() {
 	initBuiltInSetting().apply()
-	initLicenseReporter()
 
 	util.SafeGoroutine(func() {
 		ticker := time.NewTicker(time.Minute)
