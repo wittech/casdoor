@@ -38,7 +38,7 @@ export function PolicyTable({enforcer, modelCfg, mode}: PolicyTableProps) {
   const [adding, setAdding] = React.useState(false);
   const [page, setPage] = React.useState(1);
 
-  const isBuiltIn = Setting.builtInObject(enforcer);
+  const isBuiltIn = Setting.builtInObject(enforcer) || enforcer.businessApiManaged === true;
   const canSync = enforcer.model !== "" && enforcer.adapter !== "";
 
   const getPolicies = React.useCallback(() => {

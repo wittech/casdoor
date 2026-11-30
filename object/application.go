@@ -111,6 +111,7 @@ type Application struct {
 	HomepageUrl                  string          `xorm:"text" json:"homepageUrl"`
 	Description                  string          `xorm:"mediumtext" json:"description"`
 	Organization                 string          `xorm:"varchar(100)" json:"organization"`
+	BusinessApiSyncOnly          bool            `json:"businessApiSyncOnly"`
 	Cert                         string          `xorm:"varchar(100)" json:"cert"`
 	DefaultGroup                 string          `xorm:"varchar(100)" json:"defaultGroup"`
 	DefaultTag                   string          `xorm:"varchar(100)" json:"defaultTag"`

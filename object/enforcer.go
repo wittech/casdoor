@@ -35,7 +35,8 @@ type Enforcer struct {
 	Model   string `xorm:"varchar(100)" json:"model"`
 	Adapter string `xorm:"varchar(100)" json:"adapter"`
 
-	ModelCfg map[string]string `xorm:"-" json:"modelCfg"`
+	ModelCfg           map[string]string `xorm:"-" json:"modelCfg"`
+	BusinessApiManaged bool              `xorm:"-" json:"businessApiManaged,omitempty"`
 	*casbin.Enforcer
 }
 
@@ -329,6 +330,9 @@ func GetFilteredPoliciesMulti(id string, filters []Filter) ([]*xormadapter.Casbi
 }
 
 func UpdatePolicy(id string, ptype string, oldPolicy []string, newPolicy []string) (bool, error) {
+	if err := checkBusinessApiPolicyWrite(id); err != nil {
+		return false, err
+	}
 	enforcer, err := GetInitializedEnforcer(id)
 	if err != nil {
 		return false, err
@@ -342,6 +346,9 @@ func UpdatePolicy(id string, ptype string, oldPolicy []string, newPolicy []strin
 }
 
 func AddPolicy(id string, ptype string, policy []string) (bool, error) {
+	if err := checkBusinessApiPolicyWrite(id); err != nil {
+		return false, err
+	}
 	enforcer, err := GetInitializedEnforcer(id)
 	if err != nil {
 		return false, err
@@ -355,6 +362,9 @@ func AddPolicy(id string, ptype string, policy []string) (bool, error) {
 }
 
 func RemovePolicy(id string, ptype string, policy []string) (bool, error) {
+	if err := checkBusinessApiPolicyWrite(id); err != nil {
+		return false, err
+	}
 	enforcer, err := GetInitializedEnforcer(id)
 	if err != nil {
 		return false, err

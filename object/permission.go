@@ -115,6 +115,17 @@ func GetPermission(id string) (*Permission, error) {
 
 // checkPermissionValid verifies if the permission is valid
 func checkPermissionValid(permission *Permission) error {
+	if permission.Adapter != "" {
+		adapter, err := GetAdapter(permission.Adapter)
+		if err != nil {
+			return err
+		}
+		if adapter != nil {
+			if err = checkBusinessApiPolicyTable(adapter.Table); err != nil {
+				return err
+			}
+		}
+	}
 	enforcer, err := getPermissionEnforcer(permission)
 	if err != nil {
 		return err

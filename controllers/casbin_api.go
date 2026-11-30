@@ -41,6 +41,9 @@ func (c *ApiController) Enforce() {
 	owner := c.Ctx.Input.Query("owner")
 
 	params := []string{permissionId, modelId, resourceId, enforcerId, owner}
+	if !c.requireBusinessApiEnforcerTarget(enforcerId) {
+		return
+	}
 	nonEmpty := 0
 	for _, param := range params {
 		if param != "" {
@@ -67,6 +70,9 @@ func (c *ApiController) Enforce() {
 	}
 
 	if enforcerId != "" {
+		if c.enforceBusinessApis(enforcerId, [][]interface{}{request}, false) {
+			return
+		}
 		enforcer, err := object.GetInitializedEnforcer(enforcerId)
 		if err != nil {
 			c.ResponseError(err.Error())
@@ -198,6 +204,9 @@ func (c *ApiController) BatchEnforce() {
 	owner := c.Ctx.Input.Query("owner")
 
 	params := []string{permissionId, modelId, enforcerId, owner}
+	if !c.requireBusinessApiEnforcerTarget(enforcerId) {
+		return
+	}
 	nonEmpty := 0
 	for _, param := range params {
 		if param != "" {
@@ -218,6 +227,9 @@ func (c *ApiController) BatchEnforce() {
 	}
 
 	if enforcerId != "" {
+		if c.enforceBusinessApis(enforcerId, requests, true) {
+			return
+		}
 		enforcer, err := object.GetInitializedEnforcer(enforcerId)
 		if err != nil {
 			c.ResponseError(err.Error())

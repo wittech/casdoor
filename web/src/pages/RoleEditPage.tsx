@@ -4,6 +4,7 @@ import {useAccount} from "@/hooks/use-account";
 import {useGroupOptions, useOrganizationOptions, useRoleOptions, useUserOptions} from "@/hooks/use-options";
 import * as RoleBackend from "@/backend/RoleBackend";
 import * as Setting from "@/lib/setting";
+import {BusinessApiPanel} from "@/components/casbin/BusinessApiPanel";
 
 export default function RoleEditPage() {
   const {organizationName = "", roleName = ""} = useParams();
@@ -29,6 +30,9 @@ export default function RoleEditPage() {
     {type: "multiselect", name: "roles", labelKey: "role:Sub roles", options: () => roles},
     {type: "tags", name: "domains", labelKey: "role:Sub domains"},
     {type: "switch", name: "isEnabled", labelKey: "general:Is enabled"},
+    {type: "custom", name: "businessApis", labelKey: "business-api:API permissions", block: true,
+      when: ctx => ctx.mode !== "add" && Setting.isAdminUser(account),
+      render: ctx => <BusinessApiPanel owner={organizationName} role={`${organizationName}/${roleName}`} readOnly={ctx.mode === "view" || !Setting.isAdminUser(account)} />},
   ];
 
   return (

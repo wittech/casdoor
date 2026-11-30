@@ -322,11 +322,15 @@ func getSameDbAdapterTable(adapter *Adapter) string {
 }
 
 func CheckSameDbAdapterTable(adapter *Adapter) error {
+	if err := checkBusinessApiPolicyTable(adapter.Table); err != nil { return err }
 	if !adapter.UseSameDb {
 		return nil
 	}
 
 	table := getSameDbAdapterTable(adapter)
+	if err := checkBusinessApiPolicyTable(table); err != nil {
+		return err
+	}
 	if !util.FilterSQLIdentifier(table) {
 		return fmt.Errorf("the table: %s is not a valid table name", table)
 	}

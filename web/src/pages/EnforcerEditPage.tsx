@@ -102,7 +102,7 @@ export default function EnforcerEditPage() {
     return <Loading />;
   }
 
-  const isBuiltIn = Setting.builtInObject(enforcer);
+  const isBuiltIn = Setting.builtInObject(enforcer) || enforcer.businessApiManaged === true;
   // the backend stores "owner/name" for both, see web/src/EnforcerEditPage.js
   const toIdOptions = (items: any[]) =>
     items.map((item) => ({value: `${item.owner}/${item.name}`, label: `${item.owner}/${item.name}`}));

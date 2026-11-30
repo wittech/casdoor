@@ -120,6 +120,7 @@ export function getNavGroups(account: Account | null | undefined): NavGroup[] {
     to: "/roles",
     items: [
       {key: "/roles", label: i18next.t("general:Roles")},
+      ...(Setting.isAdminUser(account) ? [{key: "/business-apis", label: i18next.t("business-api:Business APIs")}] : []),
       {key: "/permissions", label: i18next.t("general:Permissions")},
       {key: "/access-reviews", label: i18next.t("edition:Access reviews")},
       {key: "/models", label: i18next.t("general:Models")},

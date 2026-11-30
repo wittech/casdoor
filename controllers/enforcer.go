@@ -86,6 +86,12 @@ func (c *ApiController) GetEnforcer() {
 	}
 
 	if enforcer != nil {
+		catalog, err := object.GetBusinessApiCatalogByEnforcer(enforcer.GetId())
+		if err != nil {
+			c.ResponseError(err.Error())
+			return
+		}
+		enforcer.BusinessApiManaged = catalog != nil
 		if loadModelCfg == "true" && enforcer.Model != "" {
 			err = enforcer.LoadModelCfg()
 			if err != nil {

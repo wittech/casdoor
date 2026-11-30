@@ -329,6 +329,12 @@ func InitAPI() {
 	web.Router("/api/remove-policy", &controllers.ApiController{}, "POST:RemovePolicy")
 
 	web.Router("/api/get-enforcers", &controllers.ApiController{}, "GET:GetEnforcers")
+	web.Router("/api/get-business-api-catalogs", &controllers.ApiController{}, "GET:GetBusinessApiCatalogs")
+	web.Router("/api/get-business-api-catalog", &controllers.ApiController{}, "GET:GetBusinessApiCatalog")
+	web.Router("/api/sync-business-api-catalog", &controllers.ApiController{}, "POST:SyncBusinessApiCatalog")
+	web.Router("/api/approve-business-apis", &controllers.ApiController{}, "POST:ApproveBusinessApis")
+	web.Router("/api/get-role-api-permissions", &controllers.ApiController{}, "GET:GetRoleApiPermissions")
+	web.Router("/api/update-role-api-permissions", &controllers.ApiController{}, "POST:UpdateRoleApiPermissions")
 	web.Router("/api/get-enforcer", &controllers.ApiController{}, "GET:GetEnforcer")
 	web.Router("/api/update-enforcer", &controllers.ApiController{}, "POST:UpdateEnforcer")
 	web.Router("/api/add-enforcer", &controllers.ApiController{}, "POST:AddEnforcer")

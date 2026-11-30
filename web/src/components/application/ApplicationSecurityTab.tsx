@@ -4,6 +4,7 @@ import i18next from "i18next";
 import {Upload} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
+import {Switch} from "@/components/ui/switch";
 import {SearchableSelect, type SearchableOption} from "@/components/common/SearchableSelect";
 import {FormRow} from "@/components/crud/FormRow";
 import type {ApplicationTabProps} from "@/components/application/types";
@@ -89,6 +90,12 @@ function AgreementDocRow({application, updateField, mode, account, field, labelK
 export function ApplicationSecurityTab({application, updateField, mode, account, certs}: ApplicationSecurityTabProps) {
   return (
     <>
+      <FormRow labelKey="business-api:Sync-only application credentials">
+        <div className="space-y-2">
+          <Switch checked={application.businessApiSyncOnly === true} disabled={mode === "view"} onCheckedChange={value => updateField("businessApiSyncOnly", value)} />
+          <p className="max-w-2xl text-sm text-muted-foreground">{i18next.t("business-api:Limit client credentials to API catalog synchronization, business authorization and OIDC token operations. Manage role grants with an administrator account.")}</p>
+        </div>
+      </FormRow>
       <FormRow labelKey="application:Token cert">
         <SearchableSelect
           value={application.cert ?? ""}

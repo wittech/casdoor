@@ -77,6 +77,7 @@ const ModelEditPage = React.lazy(() => import("@/pages/ModelEditPage"));
 const AdapterListPage = React.lazy(() => import("@/pages/AdapterListPage"));
 const AdapterEditPage = React.lazy(() => import("@/pages/AdapterEditPage"));
 const EnforcerListPage = React.lazy(() => import("@/pages/EnforcerListPage"));
+const BusinessApiPage = React.lazy(() => import("@/pages/BusinessApiPage"));
 const EnforcerEditPage = React.lazy(() => import("@/pages/EnforcerEditPage"));
 
 const AgentListPage = React.lazy(() => import("@/pages/AgentListPage"));
@@ -334,6 +335,7 @@ export default function App() {
           <Route path="/adapters" element={<AdapterListPage />} />
           <Route path="/adapters/:organizationName/:adapterName" element={<AdapterEditPage />} />
           <Route path="/enforcers" element={<EnforcerListPage />} />
+          <Route path="/business-apis" element={<BusinessApiPage />} />
           <Route path="/enforcers/:organizationName/:enforcerName" element={<EnforcerEditPage />} />
           <Route path="/privileged-accounts" element={<PrivilegedAccountListPage />} />
           <Route path="/privileged-accounts/:organizationName/:accountName" element={<PrivilegedAccountEditPage />} />

@@ -137,6 +137,12 @@ p, *, *, POST, /api/reset-email-or-phone, *, *
 p, *, *, GET, /api/check-user-merge, *, *
 p, *, *, POST, /api/merge-user, *, *
 p, *, *, POST, /api/upload-resource, *, *
+p, *, !anonymous, GET, /api/get-business-api-catalogs, *, *
+p, *, !anonymous, GET, /api/get-business-api-catalog, *, *
+p, *, !anonymous, POST, /api/sync-business-api-catalog, *, *
+p, *, !anonymous, POST, /api/approve-business-apis, *, *
+p, *, !anonymous, GET, /api/get-role-api-permissions, *, *
+p, *, !anonymous, POST, /api/update-role-api-permissions, *, *
 p, *, *, GET, /.well-known/openid-configuration, *, *
 p, *, *, GET, /.well-known/oauth-authorization-server, *, *
 p, *, *, GET, /.well-known/oauth-protected-resource, *, *
@@ -209,6 +215,15 @@ p, *, *, POST, /api/revoke-consent, *, *
 }
 
 func IsAllowed(subOwner string, subName string, method string, urlPath string, objOwner string, objName string, extraInfo map[string]interface{}) (bool, error) {
+	if subOwner == "app" {
+		app, err := object.GetBusinessApiCredentialApplication("app/" + subName)
+		if err != nil {
+			return false, err
+		}
+		if app != nil && app.BusinessApiSyncOnly {
+			return isBusinessApiSyncPathAllowed(method, urlPath), nil
+		}
+	}
 	if urlPath == "/api/mcp" {
 		// every MCP request needs a credential, so that MCP clients start the OAuth flow when they connect
 		if subOwner == "anonymous" && subName == "anonymous" {

@@ -24,6 +24,7 @@ import (
 	"github.com/casdoor/casdoor/i18n"
 	"github.com/casdoor/casdoor/util"
 	"github.com/xorm-io/core"
+	"github.com/xorm-io/xorm"
 )
 
 type Role struct {
@@ -108,6 +109,24 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 	}
 
 	renameRole := name != role.Name
+	if role.Owner != owner {
+		hasGrants, err := hasBusinessApiRolePolicies(owner, id)
+		if err != nil {
+			return false, err
+		}
+		if hasGrants {
+			return false, errors.New("cannot move a role with managed business API grants to another organization")
+		}
+	}
+	if renameRole {
+		destination, err := getRole(role.Owner, role.Name)
+		if err != nil {
+			return false, err
+		}
+		if destination != nil {
+			return false, errors.New("the destination role already exists")
+		}
+	}
 	oldPermissions := []*Permission{}
 	if renameRole {
 		oldPermissions, err = GetPermissionsByRole(id)
@@ -123,16 +142,18 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 		}
 	}
 
+	var affected int64
 	if renameRole {
-		err := roleChangeTrigger(owner, name, role.Name)
+		err := roleChangeTrigger(owner, name, role.Name, role)
 		if err != nil {
 			return false, err
 		}
-	}
-
-	affected, err := ormer.Engine.ID(core.PK{owner, name}).AllCols().Update(role)
-	if err != nil {
-		return false, err
+		affected = 1
+	} else {
+		affected, err = ormer.Engine.ID(core.PK{owner, name}).AllCols().Update(role)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	if renameRole && affected != 0 {
@@ -200,12 +221,16 @@ func AddRolesInBatch(roles []*Role) bool {
 }
 
 func deleteRole(role *Role) (bool, error) {
-	affected, err := ormer.Engine.ID(core.PK{role.Owner, role.Name}).Delete(&Role{})
+	result, err := ormer.Engine.Transaction(func(session *xorm.Session) (interface{}, error) {
+		if err := changeBusinessApiRolePolicies(session, role.Owner, role.GetId(), ""); err != nil {
+			return nil, err
+		}
+		return session.ID(core.PK{role.Owner, role.Name}).Delete(&Role{})
+	})
 	if err != nil {
 		return false, err
 	}
-
-	return affected != 0, nil
+	return result.(int64) != 0, nil
 }
 
 func DeleteRole(role *Role) (bool, error) {
@@ -342,7 +367,7 @@ func GetRolesByUser(userId string) ([]*Role, error) {
 	return allRoles, nil
 }
 
-func roleChangeTrigger(owner string, oldName string, newName string) error {
+func roleChangeTrigger(owner string, oldName string, newName string, updatedRole *Role) error {
 	session := ormer.Engine.NewSession()
 	defer session.Close()
 
@@ -350,9 +375,10 @@ func roleChangeTrigger(owner string, oldName string, newName string) error {
 	if err != nil {
 		return err
 	}
+	defer session.Rollback()
 
 	var roles []*Role
-	err = ormer.Engine.Find(&roles)
+	err = session.Find(&roles)
 	if err != nil {
 		return err
 	}
@@ -383,7 +409,7 @@ func roleChangeTrigger(owner string, oldName string, newName string) error {
 	}
 
 	var permissions []*Permission
-	err = ormer.Engine.Find(&permissions)
+	err = session.Find(&permissions)
 	if err != nil {
 		return err
 	}
@@ -414,6 +440,14 @@ func roleChangeTrigger(owner string, oldName string, newName string) error {
 		}
 	}
 
+	if affected, err := session.ID(core.PK{owner, oldName}).AllCols().Update(updatedRole); err != nil {
+		return err
+	} else if affected != 1 {
+		return errors.New("role rename conflict")
+	}
+	if err := changeBusinessApiRolePolicies(session, owner, util.GetId(owner, oldName), util.GetId(updatedRole.Owner, newName)); err != nil {
+		return err
+	}
 	return session.Commit()
 }
 

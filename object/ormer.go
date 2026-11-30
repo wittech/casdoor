@@ -393,6 +393,11 @@ func (a *Ormer) createTable() {
 		panic(err)
 	}
 
+	err = a.sync(new(BusinessApiCatalog))
+	if err != nil {
+		panic(err)
+	}
+
 	err = a.sync(new(Model))
 	if err != nil {
 		panic(err)

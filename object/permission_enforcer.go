@@ -139,6 +139,9 @@ func (p *Permission) setEnforcerAdapter(enforcer *casbin.Enforcer) error {
 		}
 
 		if adapterObj != nil && adapterObj.Table != "" {
+			if err := checkBusinessApiPolicyTable(adapterObj.Table); err != nil {
+				return err
+			}
 			if !adapterObj.UseSameDb && adapterObj.Owner != "built-in" {
 				return fmt.Errorf("the adapter: %s of permission: %s must use the same DB as Casdoor", adapterObj.GetId(), p.GetId())
 			}
@@ -146,6 +149,9 @@ func (p *Permission) setEnforcerAdapter(enforcer *casbin.Enforcer) error {
 		}
 	}
 	tableNamePrefix := conf.GetConfigString("tableNamePrefix")
+	if err := checkBusinessApiPolicyTable(tableNamePrefix + tableName); err != nil {
+		return err
+	}
 	adapter, err := xormadapter.NewAdapterByEngineWithTableName(ormer.Engine, tableName, tableNamePrefix)
 	if err != nil {
 		return err
