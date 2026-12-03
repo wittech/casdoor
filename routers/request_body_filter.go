@@ -23,6 +23,7 @@ import (
 
 	"github.com/beego/beego/v2/server/web"
 	"github.com/beego/beego/v2/server/web/context"
+	"github.com/casdoor/casdoor/object"
 )
 
 // RequestBodyFilter reads the raw request body early (before Beego's CopyBody
@@ -92,6 +93,9 @@ func checkRequestForm(ctx *context.Context, body []byte) bool {
 // getRequestBodyLimit applies the same limits Beego enforces after the filters, the body
 // is read into memory here before Beego gets to check it
 func getRequestBodyLimit(ctx *context.Context) int64 {
+	if object.IsMobileAuthRoute(ctx.Request.Method, ctx.Request.URL.Path) {
+		return 16 * 1024
+	}
 	if ctx.Input.IsUpload() {
 		return web.BConfig.MaxUploadSize
 	}

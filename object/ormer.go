@@ -126,7 +126,11 @@ func CreateTables() {
 		}
 	}
 
-	ormer.createTable()
+	// Externally managed schemas may contain partial indexes that Sync2 cannot
+	// preserve. Keep automatic synchronization enabled unless explicitly disabled.
+	if conf.GetConfigString("syncDatabase") != "false" {
+		ormer.createTable()
+	}
 }
 
 // Ormer represents the MySQL adapter for policy storage.
@@ -340,6 +344,9 @@ func (a *Ormer) createTable() {
 
 	err := a.sync(new(Organization))
 	if err != nil {
+		panic(err)
+	}
+	if err = a.sync(new(MobileSession), new(MobileWechatBinding), new(MobileBindingTicket), new(MobileRateLimit)); err != nil {
 		panic(err)
 	}
 

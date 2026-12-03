@@ -14,7 +14,7 @@
 
 package captcha
 
-import "github.com/casdoor/casdoor/object"
+import dcaptcha "github.com/dchest/captcha"
 
 type DefaultCaptchaProvider struct{}
 
@@ -24,5 +24,7 @@ func NewDefaultCaptchaProvider() *DefaultCaptchaProvider {
 }
 
 func (captcha *DefaultCaptchaProvider) VerifyCaptcha(token, clientId, clientSecret, clientId2 string) (bool, error) {
-	return object.VerifyCaptcha(clientSecret, token), nil
+	// Use the shared captcha store directly so object services can use providers
+	// without creating an object -> captcha -> object dependency cycle.
+	return dcaptcha.VerifyString(clientSecret, token), nil
 }

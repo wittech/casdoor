@@ -293,6 +293,10 @@ func CheckVerificationCode(owner string, user *User, dest string, code string, l
 	if err != nil {
 		return nil, err
 	}
+	return checkVerificationRecord(record, code, lang)
+}
+
+func checkVerificationRecord(record *VerificationRecord, code string, lang string) (*VerifyResult, error) {
 	if record == nil {
 		return &VerifyResult{noRecordError, i18n.Translate(lang, "verification:The verification code has not been sent yet!")}, nil
 	} else if record.IsUsed {

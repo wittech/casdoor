@@ -26,6 +26,10 @@ import (
 
 func AutoSigninFilter(ctx *context.Context) {
 	urlPath := ctx.Request.URL.Path
+	if object.IsMobileAuthRoute(ctx.Request.Method, urlPath) {
+		// Mobile endpoints validate their own credentials and never use cookies.
+		return
+	}
 	if strings.HasPrefix(urlPath, "/api/login/oauth/access_token") {
 		return
 	}

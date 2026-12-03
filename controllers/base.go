@@ -73,6 +73,9 @@ var mfaPendingApis = map[string]bool{
 }
 
 func (c *ApiController) Prepare() {
+	if object.IsMobileAuthRoute(c.Ctx.Request.Method, c.Ctx.Request.URL.Path) {
+		return // Mobile authentication never derives a principal from cookies.
+	}
 	urlPath := path.Clean(c.Ctx.Request.URL.Path)
 	if signinPendingApis[urlPath] {
 		return

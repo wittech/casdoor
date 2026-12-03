@@ -603,6 +603,11 @@ func RefreshToken(application *Application, grantType string, refreshToken strin
 	if tokenError := checkRefreshClientSecret(application, token, clientSecret); tokenError != nil {
 		return tokenError, nil
 	}
+	// Mobile refreshes must pass through their atomic session claim. The legacy
+	// OAuth endpoint must not become a way around rotation/replay protection.
+	if strings.HasPrefix(token.GrantType, mobileGrantPrefix) && dpopPath != "/api/mobile/auth/token/refresh" {
+		return &TokenError{Error: InvalidGrant, ErrorDescription: "use the mobile refresh endpoint"}, nil
+	}
 
 	// check if the token has been invalidated (e.g., by SSO logout)
 	if token.ExpiresIn <= 0 {

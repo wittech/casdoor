@@ -641,6 +641,11 @@ func getImpersonateUser(ctx *context.Context, subOwner, subName, username string
 }
 
 func ApiFilter(ctx *context.Context) {
+	if object.IsMobileAuthRoute(ctx.Request.Method, ctx.Request.URL.Path) {
+		// Exact route inventory; every endpoint authenticates in MobileAuth.
+		// Do not run legacy request-body audit logging on credential payloads.
+		return
+	}
 	urlPath := getUrlPath(ctx)
 	// the MCP server has no SSE stream to open with GET, so the Streamable HTTP transport requires 405 for it
 	if urlPath == "/api/mcp" && ctx.Request.Method != http.MethodPost && ctx.Request.Method != http.MethodOptions {

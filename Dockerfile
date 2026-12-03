@@ -14,7 +14,28 @@ WORKDIR /go/src/casdoor
 
 # Copy only go.mod and go.sum first for dependency caching
 COPY go.mod go.sum ./
-RUN go mod download
+
+# Go Module 双代理
+ENV GOPROXY=https://goproxy.cn|https://mirrors.aliyun.com/goproxy
+ENV GOSUMDB=sum.golang.google.cn
+
+# 限制 Go 并发，降低代理连接压力
+ENV GOMAXPROCS=1
+
+# 下载失败自动重试，并缓存已经下载成功的模块
+RUN --mount=type=cache,target=/go/pkg/mod \
+    set -eu; \
+    for i in 1 2 3 4 5; do \
+        echo "========== Go 依赖下载，第 ${i} 次尝试 =========="; \
+        if go mod download; then \
+            echo "Go 依赖下载成功"; \
+            exit 0; \
+        fi; \
+        echo "下载失败，10秒后重试"; \
+        sleep 10; \
+    done; \
+    echo "Go 依赖下载失败，请检查网络"; \
+    exit 1
 
 # Copy source files
 COPY . .
