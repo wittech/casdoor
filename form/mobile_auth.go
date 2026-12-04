@@ -24,6 +24,8 @@ type MobileAuthRequest struct {
 	CountryCode   string `json:"countryCode"`
 	Code          string `json:"code"`
 	Platform      string `json:"platform"`
+	DeviceId      string `json:"deviceId"`
+	DeviceType    string `json:"deviceType"`
 	RefreshToken  string `json:"refreshToken"`
 	BindingTicket string `json:"bindingTicket"`
 	CaptchaType   string `json:"captchaType"`

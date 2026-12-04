@@ -260,12 +260,16 @@ func UpdateToken(id string, token *Token, isGlobalAdmin bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if t, err := getToken(owner, name); err != nil {
+	old, err := getToken(owner, name)
+	if err != nil {
 		return false, err
-	} else if t == nil {
+	} else if old == nil {
 		return false, nil
-	} else if !isGlobalAdmin && t.Organization != token.Organization {
+	} else if !isGlobalAdmin && old.Organization != token.Organization {
 		return false, nil
+	}
+	if err = revokeMobileAccess(old); err != nil {
+		return false, err
 	}
 
 	token.popularHashes()
@@ -290,6 +294,18 @@ func AddToken(token *Token) (bool, error) {
 }
 
 func DeleteToken(token *Token) (bool, error) {
+	if mobileAccessRedis != nil && (token.AccessTokenHash == "" || token.GrantType == "") {
+		stored, err := getToken(token.Owner, token.Name)
+		if err != nil {
+			return false, err
+		}
+		if stored != nil {
+			token = stored
+		}
+	}
+	if err := revokeMobileAccess(token); err != nil {
+		return false, err
+	}
 	affected, err := ormer.Engine.ID(core.PK{token.Owner, token.Name}).Where("organization = ?", token.Organization).Delete(&Token{})
 	if err != nil {
 		return false, err
@@ -305,6 +321,9 @@ func GetActiveTokensByUser(organization, username string) ([]*Token, error) {
 }
 
 func ExpireTokenByUser(owner, username string) (bool, error) {
+	if err := revokeMobileTokensWhere(fmt.Sprintf("organization = ? and %s = ? and expires_in > 0", quoteColumn("user")), owner, username); err != nil {
+		return false, err
+	}
 	affected, err := ormer.Engine.Where(fmt.Sprintf("organization = ? and %s = ? and expires_in > 0", quoteColumn("user")), owner, username).Cols("expires_in").Update(&Token{ExpiresIn: 0})
 	if err != nil {
 		return false, err
@@ -325,6 +344,9 @@ func ExpireTokensBySessionIds(owner string, username string, sessionIds []string
 	if len(ids) == 0 {
 		return false, nil
 	}
+	if err := revokeMobileTokensBySessionIds(owner, username, "", ids); err != nil {
+		return false, err
+	}
 
 	affected, err := ormer.Engine.In("session_id", ids).Where(fmt.Sprintf("organization = ? and %s = ? and expires_in > 0", quoteColumn("user")), owner, username).Cols("expires_in").Update(&Token{ExpiresIn: 0})
 	if err != nil {
@@ -338,6 +360,9 @@ func ExpireTokensByApplicationAndSessionIds(owner string, username string, appli
 	if len(sessionIds) == 0 {
 		return false, nil
 	}
+	if err := revokeMobileTokensBySessionIds(owner, username, application, sessionIds); err != nil {
+		return false, err
+	}
 
 	affected, err := ormer.Engine.In("session_id", sessionIds).Where(fmt.Sprintf("organization = ? and %s = ? and application = ? and expires_in > 0", quoteColumn("user")), owner, username, application).Cols("expires_in").Update(&Token{ExpiresIn: 0})
 	if err != nil {
@@ -349,6 +374,9 @@ func ExpireTokensByApplicationAndSessionIds(owner string, username string, appli
 
 // ExpireTokenByUserAndApplication expires the user's tokens in one application, "owner" is the organization of the user
 func ExpireTokenByUserAndApplication(owner string, username string, application string) (bool, error) {
+	if err := revokeMobileTokensWhere(fmt.Sprintf("organization = ? and %s = ? and application = ? and expires_in > 0", quoteColumn("user")), owner, username, application); err != nil {
+		return false, err
+	}
 	affected, err := ormer.Engine.Where(fmt.Sprintf("organization = ? and %s = ? and application = ? and expires_in > 0", quoteColumn("user")), owner, username, application).Cols("expires_in").Update(&Token{ExpiresIn: 0})
 	if err != nil {
 		return false, err
@@ -358,6 +386,9 @@ func ExpireTokenByUserAndApplication(owner string, username string, application 
 }
 
 func ExpireTokensByApplication(owner string, application string) error {
+	if err := revokeMobileTokensWhere("owner = ? and application = ? and expires_in > 0", owner, application); err != nil {
+		return err
+	}
 	_, err := ormer.Engine.Where("owner = ? and application = ? and expires_in > 0", owner, application).Cols("expires_in").Update(&Token{ExpiresIn: 0})
 	return err
 }

@@ -351,6 +351,9 @@ func IsScopeValid(scope string, application *Application) bool {
 }
 
 func ExpireToken(token *Token) (bool, error) {
+	if err := revokeMobileAccess(token); err != nil {
+		return false, err
+	}
 	token.ExpiresIn = 0
 	affected, err := ormer.Engine.ID(core.PK{token.Owner, token.Name}).Cols("expires_in").Update(token)
 	if err != nil {

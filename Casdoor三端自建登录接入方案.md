@@ -1,258 +1,244 @@
-﻿# Casdoor 三端自建登录接入方案
+# Casdoor 三端移动端登录接口文档
 
-## 1. 方案结论与实施状态
+适用客户端：Android、iOS、HarmonyOS。客户端自建登录页面，直接调用 Casdoor 认证中心。本文按当前代码实现编写，供移动端联调；认证中心部署、数据库迁移和服务商配置见 [服务端接入说明](docs/mobile-auth.md)，Redis 鉴权细节见 [移动端 Redis Access Token 校验](docs/mobile-redis-access.md)。
 
-本项目作为统一用户认证中心，直接为 Android、iOS、HarmonyOS 提供登录接口。三端自行构建账号密码、短信验证码和微信登录页面，直接调用本项目新增的 `/api/mobile/auth/` 接口。无需新建认证服务，也无需由其他业务系统代理登录或签发另一套 Token。
+## 1. 接入信息与环境状态
 
-三种登录方式最终关联同一个 Casdoor 用户，使用同一 Application 下的 Casdoor Access Token 和 Refresh Token。用户、凭证、微信身份绑定、登录策略、签发、刷新和撤销统一由本项目管理。
-
-**接口代码已按本方案加入当前项目，尚未部署或完成三端真机联调。** 启用配置、数据库迁移和实际请求示例见 [移动端接口接入说明](docs/mobile-auth.md)。下文保留设计与验收要求；具体已实现行为以该接入说明和源码为准。
-
-```text
-Android / iOS / HarmonyOS 自建登录页
-                 ↓ HTTPS
-Casdoor：/api/mobile/auth/*（本项目新增）
-  ├─ 密码、验证码认证：复用现有实现
-  ├─ 微信原生登录：服务端换取身份、验证并绑定已有用户
-  ├─ 用户与组织：统一 Casdoor 人员主档
-  └─ Token：统一签发、刷新、撤销及状态核验
-                 ↓ Access Token
-各业务 API：验证 Casdoor Token，执行各自业务权限
-```
-
-业务 API 仍需鉴权，但不负责登录、微信换码或另行签发登录 Token。统一认证中心不意味着不同业务应用可以无条件共用 Token；每个接入系统仍应明确 Application、受众和权限边界。
-
-## 2. 职责与身份约定
-
-| 参与方 | 职责 |
+| 项目 | 值 |
 | --- | --- |
-| 三端登录页 | 采集凭证、调用认证中心、维护登录状态；不保存密码和验证码 |
-| 平台微信适配层 | 唤起微信原生授权、校验本次授权回调关联、获取一次性 code |
-| 本项目移动端认证模块 | 校验应用和登录方式、编排认证、管理微信绑定、统一响应 |
-| Casdoor 现有核心 | 用户、组织、密码、验证码、证书、Token 记录、认证策略与审计 |
-| 各业务 API | 校验 Token 签名、签发方、受众、时效和必要的撤销状态，执行业务授权 |
+| Base URL | `https://jarwin.aigjy.com` |
+| Client ID | `b57b8f375cb55c5498423212be543d0f` |
+| 应用 | `app-mobile`，所属组织 `organization_hn` |
+| 请求格式 | POST 使用 `Content-Type: application/json; charset=utf-8`；GET 不需要请求体 |
+| 认证方式 | 需要 Access Token 的接口使用 `Authorization: Bearer <accessToken>` |
+| 设备标识 | 三种登录均传同一安装实例的 `deviceId`；`deviceType` 传 `android`、`ios` 或 `harmonyos` |
+| 当前线上状态 | 域名、路由、应用准入及密码登录已验证；阿里云短信 Provider 已关联应用，`liuhao` 已绑定手机号，移动端发送验证码接口返回 `OK` 且生成发送记录；验证码登录待用户输入短信 code 联调；微信 Provider 尚未配置 |
 
-- 对外 `user.id` 使用稳定的 Casdoor `User.Id`，同时返回组织标识。不要将可变用户名作为跨系统唯一键。
-- Token 的 `sub` 等声明需按实际 Token 格式核对，与稳定用户身份建立明确对应关系。
-- `clientId` 是公开应用标识，不是权限证明；由服务端解析 Application 和 Organization，不能由客户端覆盖组织归属。
-- App 不携带 Casdoor Client Secret、微信 AppSecret、管理账号密钥或签名私钥。
-- 用户身份、角色、openid、unionid 和认证结果由服务端验证，不能信任客户端上报的“已验证”标记。
+所有请求使用 HTTPS。POST 请求体上限 16 KiB，只接受本文列出的 JSON 字段，多余字段会被拒绝。客户端无需、也不应保存 Casdoor Client Secret、微信 AppSecret。`clientId` 在需要它的每个请求中都传同一个值。错误码以响应体 `code` 为准，不根据 `message` 文本判断业务状态。
 
-## 3. 现有能力与新增边界
+接口不使用浏览器 Cookie，也不接受 URL 参数中的 Access Token。登录、刷新得到的 Token 应放入设备安全存储，不写入日志、埋点或普通偏好设置。
 
-| 能力 | 已有实现 | 本次改造 |
-| --- | --- | --- |
-| 密码认证 | `object/token_oauth.go` 的 `GetPasswordToken` | 新接口检查应用准入，复用认证及签发 |
-| 短信发送 | `controllers/verification.go` 的 `SendVerificationCode` | 提取可复用服务逻辑，保留图形验证、频控和模板选择 |
-| 验证码认证 | `object/token_verification_code.go` 的 `GetVerificationCodeToken` | 统一参数与响应，保留验证码消费及人员准入 |
-| Token 签发 | `object/token_oauth.go` 等 | 复用证书、格式及存储，补齐微信认证后受控签发入口 |
-| 刷新、撤销 | `object/token_oauth_util.go` 的 `RefreshToken`、`RevokeToken` | 包装移动端接口，核验应用归属与会话边界 |
-| 用户信息 | `controllers/account.go` 的 `GetUserinfo` 等 | 验证 Bearer Token，输出最小用户视图 |
-| 原生微信登录及绑定 | 已有微信 Provider、另有微信小程序流程 | 新增移动应用流程及绑定约束，不能直接使用小程序登录分支 |
+## 2. 通用响应
 
-新增控制器调用同进程服务函数，不通过 HTTP 请求本机接口。旧控制器中的可复用逻辑应抽取为服务函数，同时保持旧接口兼容，避免复制两套认证实现。
-
-源码核查修正：当前 `password` 分支调用的 `GetPasswordToken()` 不接收或校验 Client Secret，因此原文“密码 grant 必须提供 Client Secret”不适用于当前这条实现路径。不能将 App 持有 Secret 作为新接口的设计前提。
-
-## 4. 应用与平台配置
-
-### 4.1 Casdoor
-
-1. 为 App 配置 Application 和 Organization，三端原则上共用同一逻辑应用；需要平台隔离时使用不同 Application，并明确身份与受众映射。
-2. 明确允许调用移动端接口的应用范围，开启对应登录方式、grant 和所需 scope。包装接口必须保留原上层入口的检查，不能直接调用底层函数而绕过 grant 或应用策略。
-3. 配置短信 Provider、模板、区号、图形验证、发送频率及失败次数限制；发送和认证使用一致的规范化手机号。
-4. 首期按“已有人员登录”设计，禁止未注册手机号自动注册。开放注册时另行确定人员准入与资料补全规则。
-5. 配置签名证书、Token 格式和有效期；确认业务 API 认可的签发方、受众和 scope。
-6. MFA、强制改密、锁定、停用等约束继续生效。尚未提供补充认证页面时明确拒绝并返回相应状态，不能绕过后签发。
-
-### 4.2 微信移动应用
-
-- 在认证中心配置微信移动应用 AppID、AppSecret 及各平台授权配置。服务端按允许的 `clientId + platform` 映射选择 Provider，不接受客户端任意传入 AppID、Secret 或换码地址。
-- 原生 App、PC 扫码、公众号网页授权和小程序应分别验证。现有 `wechat_miniprogram` 分支不是原生 App 登录的现成实现。
-- SDK、签名、回调、Universal Link、Flutter 插件及 HarmonyOS 支持须在实施时依据官方资料和目标设备验证。本仓库不能证明 App 插件已安装或鸿蒙微信能力已可用。
-- 同意隐私协议后初始化相关 SDK；该平台能力通过验证后才展示微信入口。
-
-## 5. 新增接口契约
-
-以下接口已在本项目注册。使用 HTTPS，POST 默认使用 `application/json`；新旧参数转换由服务层负责，不依赖浏览器 Cookie。
-
-| 接口 | 主要输入 | 认证要求及输出 |
-| --- | --- | --- |
-| `POST /api/mobile/auth/login/password` | `clientId`、`username`、`password` | 凭证认证成功后返回统一 Token 响应 |
-| `POST /api/mobile/auth/verification-code/send` | `clientId`、`phone`、`countryCode`、图形验证凭据 | 返回 `retryAfter`（秒），不暴露账号是否存在 |
-| `POST /api/mobile/auth/login/verification-code` | `clientId`、`phone`、`countryCode`、`code` | 验证码认证后返回统一 Token 响应 |
-| `POST /api/mobile/auth/login/wechat` | `clientId`、`platform`、微信一次性 `code` | 已绑定则签发；未绑定返回 `BIND_REQUIRED` 与短期绑定票据 |
-| `POST /api/mobile/auth/wechat/bind` | `bindingTicket`，Authorization 中的近期登录 Access Token | 验证微信身份与当前账号后原子绑定，继续使用当前会话 |
-| `POST /api/mobile/auth/token/refresh` | `clientId`、`refreshToken` | 以 Refresh Token 认证并轮换，不要求有效 Access Token |
-| `POST /api/mobile/auth/logout` | `clientId`、`refreshToken` | 验证会话凭证并撤销当前会话；幂等，不默认退出全部设备 |
-| `GET /api/mobile/auth/me` | Authorization 中的 Access Token | 校验 Token 与当前账号状态，返回最小用户信息 |
-
-登录、刷新成功的统一响应示例：
+密码、短信和已绑定微信登录，以及刷新成功时，HTTP 200：
 
 ```json
 {
   "code": "OK",
   "data": {
-    "accessToken": "<Casdoor access token>",
-    "refreshToken": "<Casdoor refresh token>",
+    "accessToken": "<accessToken>",
+    "refreshToken": "<refreshToken>",
     "tokenType": "Bearer",
     "expiresIn": 3600,
     "user": {
-      "id": "<Casdoor User.Id>",
-      "organization": "<organization>",
-      "username": "<username>",
-      "displayName": "<display name>"
+      "id": "<稳定的 Casdoor 用户 ID>",
+      "organization": "organization_hn",
+      "username": "<用户名>",
+      "displayName": "<显示名称>"
     }
   }
 }
 ```
 
-`expiresIn` 单位为秒，示例值不是固定配置。刷新后原子替换两个 Token。敏感响应设置 `Cache-Control: no-store`，用户信息使用字段白名单，禁止直接序列化完整 User 对象。
+`expiresIn` 是 Access Token 的剩余有效秒数，示例值并非所有环境的固定值。`user.id` 是稳定身份标识；`username` 可以修改，业务端不要用它作永久用户主键。错误响应示例：
 
-错误响应统一为 `code`、安全的 `message`、可选 `requestId` 及必要的流程数据。HTTP 400 表示参数错误，401 表示认证失败或会话失效，403 表示策略拒绝，409 表示绑定流程或冲突，429 表示限流，502/503 表示上游异常。未绑定返回 409、`BIND_REQUIRED` 及 `data.bindingTicket`、`data.expiresIn`。
+登录响应目前不返回 `deviceId`。客户端应自行生成并持久保存它，重新登录时继续传相同值；刷新和退出只传原会话的 Refresh Token，不重新提交设备标识。
 
-建议错误码包括 `INVALID_CREDENTIALS`、`INVALID_VERIFICATION_CODE`、`TOO_MANY_ATTEMPTS`、`ACCOUNT_DISABLED`、`MFA_REQUIRED`、`PASSWORD_CHANGE_REQUIRED`、`BIND_REQUIRED`、`BIND_CONFLICT`、`BIND_TICKET_EXPIRED`、`WECHAT_NOT_AVAILABLE`、`SESSION_EXPIRED`。
-
-旧实现部分错误只有文本描述，开发时应补充结构化错误映射，不能依赖中文或英文错误字符串匹配状态。未知账号与错误密码保持一致的对外表现；充分确认账号归属后再暴露细分账号状态。
-
-## 6. 登录与绑定流程
-
-### 6.1 密码登录
-
-```text
-App → 新增密码登录接口
-    → 解析允许的 Application / Organization，检查登录方式、grant、scope
-    → 复用密码认证、账号状态及登录策略检查
-    → 通过现有签发链路生成并记录 Casdoor Token
-    → 返回统一响应
+```json
+{"code":"INVALID_CREDENTIALS","message":"INVALID_CREDENTIALS"}
 ```
 
-保留 LDAP 等现有认证分支。MFA、强制改密、无本地密码等状态不能降级为普通密码成功，也不能通过管理 API 修改用户密码来适配登录。
+成功响应包含 `code`、`data`；失败包含 `code`、`message`，微信待绑定失败还包含 `data`。认证响应带 `Cache-Control: no-store`。
 
-### 6.2 手机验证码登录
+## 3. 接口一览
 
-```text
-App → 验证码发送接口 → 图形验证、频控、现有短信发送
-App → 验证码登录接口 → 验证并消费验证码、检查人员准入
-                    → 检查账号状态及登录策略 → 签发 Casdoor Token
+| 功能 | 方法和路径 | 当前环境 |
+| --- | --- | --- |
+| 账号密码登录 | `POST /api/mobile/auth/login/password` | 已可联调 |
+| 发送短信验证码 | `POST /api/mobile/auth/verification-code/send` | 已完成线上发送验证 |
+| 短信验证码登录 | `POST /api/mobile/auth/login/verification-code` | 已配置，待用户输入短信 code 联调 |
+| 微信登录 | `POST /api/mobile/auth/login/wechat` | 待微信 Provider 和真机配置 |
+| 微信首次绑定 | `POST /api/mobile/auth/wechat/bind` | 待微信 Provider 和真机配置 |
+| 刷新 Token | `POST /api/mobile/auth/token/refresh` | 可用密码登录所得 Token 联调 |
+| 退出当前设备 | `POST /api/mobile/auth/logout` | 可用密码登录所得 Token 联调 |
+| 查询当前用户 | `GET /api/mobile/auth/me` | 可用密码登录所得 Token 联调 |
+
+### 3.1 三端设备参数
+
+密码、短信验证码和微信登录请求都支持以下字段：
+
+| JSON 字段 | 类型 | 规则 | 说明 |
+| --- | --- | --- | --- |
+| `deviceId` | string | 建议始终传；启用同设备 Token 数量限制时必填，去首尾空白后最多 100 字符 | 客户端安装实例的稳定标识，同一安装实例每次登录保持一致；建议使用并安全保存小写 UUID v4，以兼容后续 PrivChat IM 接入 |
+| `deviceType` | string | 可选，最多 20 字符 | `android`、`ios` 或 `harmonyos`，用于设备类型展示；微信登录未传时沿用 `platform` |
+
+`deviceId` 不能只填 `android`、`ios`、`harmonyos`，也不要使用手机号或用户 ID；它是会话分组信息，不是身份凭证。不同安装实例使用不同值。用户卸载重装后若本机标识已丢失，应生成新值。若未传 `deviceId` 且服务端允许不限量登录，Casdoor 会生成内部标识，但不会在登录响应中返回，因此客户端无法用它维持固定设备分组。`deviceType` 不决定设备唯一性。
+
+服务端通过 `mobileAuthApplications` 中该 Client ID 的 `maxActiveTokensPerDevice` 控制**同一用户、同一应用、同一 `deviceId`**允许保留的有效 Access Token 数量：`0` 为默认值，不限制；`1` 为同设备仅保留一个；也可设为 `2` 至 `20`。不同 `deviceId` 的设备可同时登录。超过限制时，较早的 Access Token 会失效；客户端应保存最新一次登录返回的 Token。启用大于 `0` 的限制要求 Casdoor 同时启用 Redis Access Token 记录，旧会话应在切换后重新登录或等旧 Access Token 过期。
+
+## 4. 密码登录
+
+`POST https://jarwin.aigjy.com/api/mobile/auth/login/password`
+
+| JSON 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `clientId` | string | 是 | 上述 Client ID |
+| `username` | string | 是 | `organization_hn` 下的已有账号 |
+| `password` | string | 是 | 密码 |
+| `deviceId`、`deviceType` | string | 见 3.1 节 | 安装实例标识及设备类型 |
+| `captchaType`、`captchaToken`、`captchaId` | string | 按需 | 应用要求图形验证码时提供；Default 类型需挑战 ID `captchaId` |
+
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","username":"<用户名>","password":"<密码>","deviceId":"<安装实例 UUID v4>","deviceType":"android"}
 ```
 
-发送逻辑内部对应现有 `type=phone`、`method=login`、`dest`、`countryCode`、`applicationId` 及图形验证字段；`applicationId` 由服务端从 `clientId` 解析为 `owner/name`。旧 Token 接口使用 `country_code`，新 JSON 接口统一为 `countryCode`，由服务层转换。
+成功返回第 2 节的 Token 响应。账号不存在或密码错误返回 HTTP 401、`INVALID_CREDENTIALS`；应用不允许登录返回 HTTP 403、`SIGNIN_NOT_ALLOWED` 或 `APPLICATION_NOT_ALLOWED`。需要图形验证时返回 HTTP 403、`CAPTCHA_REQUIRED`，客户端按认证中心已有验证码能力获取挑战后重试。只允许已有用户，接口不会自动注册。
 
-不能因包装新接口而关闭图形验证、验证码消费、失败次数或 IP 策略。只信任受控反向代理传递的来源 IP；客户端设备标识仅用于辅助频控。
+## 5. 短信验证码
 
-### 6.3 微信已绑定登录
+### 5.1 发送验证码
 
-```text
-App 微信 SDK 授权 → 获取一次性 code → 新增微信登录接口
-    → 认证中心按允许的平台配置向微信换取身份
-    → 查找同一组织边界内的绑定
-    → 检查用户、应用准入、MFA 和其他策略
-    → 使用现有证书及 Token 存储签发 Casdoor Token
+`POST https://jarwin.aigjy.com/api/mobile/auth/verification-code/send`
+
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","phone":"+8613800000000","countryCode":"CN"}
 ```
 
-现有 Provider 换码逻辑需验证移动应用适用性。上游请求设置超时，区分失效 code、授权失败与网络异常，不直接透传上游原始响应。
+`clientId`、`phone` 必填；`countryCode` 是 ISO 地区代码，例如 `CN`，不是电话区号 `86`。传完整 E.164 国际号码时可以省略 `countryCode`。如果应用要求图形验证码，也传 `captchaType`、`captchaToken`；Default 类型再传 `captchaId`。响应：
 
-微信签发入口只接受服务端验证过的身份，不提供“传 userId 即签发”的公共接口。复用内部签发函数时补齐认证前置条件、scope 和应用校验，并确认 grant 标记、刷新、撤销及审计兼容性。
+```json
+{"code":"OK","data":{"retryAfter":60}}
+```
 
-### 6.4 首次微信登录与绑定
+`retryAfter` 单位为秒，按返回值倒计时。为避免暴露账号存在性，未知、停用或不允许登录的手机号也可能返回受理成功，但不会发送短信。无短信服务商时可能返回 HTTP 503、`SMS_NOT_AVAILABLE`；短时间重复发送或受限时返回 HTTP 429。
 
-1. 微信换码成功但未绑定时生成高熵、不透明的 `bindingTicket`，建议有效期 5 分钟。服务端保存摘要，关联已验证微信身份、应用、组织、平台及到期时间。
-2. App 引导用户通过密码或短信验证码登录已有 Casdoor 账号。
-3. App 携带该次近期认证的 Access Token 和绑定票据调用绑定接口。用户 ID 只从已验证 Token 和服务端会话获取。
-4. 服务端确认会话有效且未撤销、应用和组织相符、原始认证发生在规定的近期窗口内。刷新不能重置原始认证时间；现有模型不足时补充认证时间记录。
-5. 通过事务或等效原子操作检查唯一约束、写入绑定并消费票据，阻止并发绑定同一身份到不同用户。
-6. 返回绑定结果，App 继续使用刚才获得的会话，无需仅为绑定再次签发 Token。
+### 5.2 验证码登录
 
-绑定记录至少包含组织、Casdoor 稳定用户 ID、Provider/开放平台作用域、AppID、openid、可选 unionid 和创建时间。openid 在组织及 AppID 范围内唯一；unionid 只在已验证的同一开放平台作用域内关联，不用于跨组织自动合并账号。
+`POST https://jarwin.aigjy.com/api/mobile/auth/login/verification-code`
 
-票据存储须支持多实例共享、到期和原子消费，不能仅存单进程内存。不得凭昵称、头像或客户端手机号自动绑定已有人员。首期不提供自动创建人员、换绑或解绑；这些需求需增加明确的二次认证流程及接口。
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","phone":"+8613800000000","countryCode":"CN","code":"<短信验证码>","deviceId":"<安装实例 UUID v4>","deviceType":"ios"}
+```
 
-## 7. Token、退出与统一认证边界
+`clientId`、`phone`、`code` 必填，手机号规则同发送接口。成功返回第 2 节的 Token 响应。验证码一次性使用；错误、过期或账号不符合条件返回 HTTP 401、`INVALID_VERIFICATION_CODE`。当前环境已配置阿里云短信 Provider，测试账号也已绑定手机号；联调时需输入手机收到的一次性验证码。
 
-### 7.1 一套 Token
+## 6. 微信登录与首次绑定
 
-三种登录复用 Casdoor Token、证书及持久化体系，不新增业务 Token 密钥或第二套刷新令牌存储。微信绑定票据只是临时流程凭据。
+### 6.1 微信登录
 
-刷新复用现有 `RefreshToken`，保留应用归属、scope、受众、账号状态和有效期约束。实施时验证轮换与并发消费是否满足防重放要求；存在缺口则在核心层补齐并测试，不能增加新路由后就视为已经满足。
+客户端通过**原生微信 SDK** 获取本次授权的一次性 `code`，然后请求：
 
-### 7.2 当前设备退出
+`POST https://jarwin.aigjy.com/api/mobile/auth/login/wechat`
 
-退出接口以 Refresh Token 定位并验证当前应用会话，复用撤销逻辑使它及其关联访问凭证失效。已撤销或不存在的凭证返回统一幂等结果。不应只删除 App 本地 Token，也不默认撤销用户全部设备。
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","platform":"android","code":"<微信授权 code>","deviceId":"<安装实例 UUID v4>","deviceType":"android"}
+```
 
-**外部业务服务只做离线 JWT 验签和过期检查，无法感知服务端撤销。** 若要求即时退出或即时停用，业务 API 需采用服务端 introspection、撤销状态查询或有明确缓存时效的状态同步；相关服务凭证仅保留在业务服务。允许短暂延迟的场景采用短有效期 Access Token，并明确延迟上限。
+`platform` 取值为 `android`、`ios` 或 `harmonyos`，必须与服务端配置的平台一致；`deviceId` 和 `deviceType` 按 3.1 节提供。不要提交 openid、unionid、微信 AppSecret 或自定义换码 URL。已绑定时返回第 2 节的 Token 响应。首次未绑定时返回 HTTP 409：
 
-### 7.3 与浏览器 SSO 的区别
+```json
+{
+  "code":"BIND_REQUIRED",
+  "message":"Verify an existing account to link WeChat",
+  "data":{"bindingTicket":"<一次性票据>","expiresIn":300}
+}
+```
 
-这些 JSON 接口统一人员与 Token，不自动建立浏览器 Cookie 会话。网页跨系统免登录继续使用 Casdoor 标准 OAuth/OIDC 授权流程，单独验证回调、浏览器会话和单点退出。App 持有 Token 不等于浏览器 SSO 已经完成。
+### 6.2 首次绑定已有账号
 
-## 8. 当前 Casdoor 仓库改造位置
+收到 `BIND_REQUIRED` 后，客户端保存短期 `bindingTicket`，引导用户使用密码或短信验证码登录**已有账号**。在该次登录后的 5 分钟内请求：
 
-下列新增文件名为建议，实施时遵循仓库现有结构。
+`POST https://jarwin.aigjy.com/api/mobile/auth/wechat/bind`
 
-| 位置 | 改造内容 |
-| --- | --- |
-| `routers/router.go` | 注册 8 个移动端认证路由 |
-| `controllers/mobile_auth.go`（新增） | 请求解析、参数校验、HTTP 状态与统一响应 |
-| `form/mobile_auth.go`（新增） | 请求结构和字段约束 |
-| `object/mobile_auth.go`（新增） | 应用准入、策略检查、认证与 Token 编排 |
-| `object/mobile_wechat_binding.go`（新增） | 身份映射、唯一约束、绑定事务和票据消费 |
-| `controllers/verification.go` 及相关服务 | 抽取短信发送复用逻辑，保持旧接口兼容 |
-| `object/token_oauth.go`、`object/token_oauth_util.go` | 复用签发、刷新、撤销，补充必要的受控入口 |
-| `idp/wechat.go` | 评估并适配移动应用换码，保持其他微信场景兼容 |
-| `object/ormer.go` 等模型注册位置 | 注册新增模型及索引，设计现有数据迁移 |
-| `authz/authz.go`、`routers/authz_filter.go` 等 | 精确配置匿名入口和 Token 保护 |
-| CORS、来源检查与自动登录过滤器 | 核对新增路径兼容性，不开放无关管理接口 |
+```http
+Authorization: Bearer <刚获得的 accessToken>
+Content-Type: application/json
+```
 
-登录、发送验证码和微信换码允许未登录请求，但仍需凭证、限流与应用校验。刷新和退出以会话凭证认证，`me` 和 `bind` 校验 Bearer Token；不能整个路径前缀无条件放行或依赖 Cookie 默认用户。
+```json
+{"bindingTicket":"<上一步的票据>"}
+```
 
-现有配置和代码可能含其他工作中的修改，实施时只合并必要变更，不覆盖无关改动。旧 OAuth/OIDC、Web 登录及管理接口保持兼容。
+成功返回 `{"code":"OK","data":{"bound":true}}`。绑定后继续使用刚才密码或短信登录得到的 Token；下次微信登录可直接获得 Token。票据过期或已用返回 HTTP 409、`BIND_TICKET_EXPIRED`；登录时间超过 5 分钟返回 HTTP 401、`RECENT_LOGIN_REQUIRED`；身份已绑定到其他账号可能返回 HTTP 409、`BIND_CONFLICT`。当前环境未配置微信 Provider，需完成 SDK 和服务端配置后真机验收。
 
-## 9. 三端客户端及业务 API
+## 7. 查询、刷新与退出
 
-客户端共用 AuthRepository、SessionController 和 HTTP 协议，平台适配层负责微信与安全存储。启动恢复会话；收到认证失败后串行刷新一次并受控重试，登录及刷新请求不进入自动刷新循环。Token 不存普通偏好设置，不写日志或埋点。
+### 7.1 查询当前用户
 
-退出先调用认证中心，再清理本地会话；断网时先清理本机状态，但不能宣称远端已撤销。公开内容保留访客访问，受保护操作登录成功后回到原页面。
+`GET https://jarwin.aigjy.com/api/mobile/auth/me`
 
-业务 API 使用 `Authorization: Bearer <Casdoor access token>`，验证签名、签发方、受众、有效期及必要的账号状态，再执行资源权限判断。`me` 仅用于身份展示，不能代替业务端授权。公钥发现和 introspection 可复用现有端点，不需要业务端代理登录。
+```http
+Authorization: Bearer <accessToken>
+```
 
-原文的 `lib/controllers/session_controller.dart`、`lib/services/response_interceptor.dart`、`pubspec.yaml` 等属于待核查的 Flutter 仓库，不在当前项目。不能据此断言插件版本、现有日志或安全存储状态。
+成功：
 
-## 10. 开发顺序与验收
+```json
+{"code":"OK","data":{"id":"<用户 ID>","organization":"organization_hn","username":"<用户名>","displayName":"<显示名称>"}}
+```
 
-### 第一阶段：密码、短信、会话闭环
+Token 无效、过期或会话撤销时返回 HTTP 401、`SESSION_EXPIRED`。此接口只接受该移动端接口体系签发的会话，不使用浏览器 Cookie。
 
-- 完成密码登录、发送验证码、验证码登录、刷新、退出、用户信息 6 个接口。
-- 确定 Application、人员准入、Token 格式、签发方、受众及撤销检查方式。
-- 覆盖正常用户、错误凭证、未知用户、锁定、停用、MFA、强制改密、跨应用和跨组织请求。
-- 验证手机号规范化、验证码重放、发送及认证频控、禁止自动注册。
-- 验证刷新轮换、并发、旧凭证重放、当前会话退出、其他设备不误伤及业务 API 撤销生效。
+### 7.2 刷新 Token
 
-### 第二阶段：微信登录及绑定
+`POST https://jarwin.aigjy.com/api/mobile/auth/token/refresh`
 
-- 完成微信登录和绑定 2 个接口、Provider 配置、绑定模型与票据存储。
-- 真机验证授权回调、取消、未安装微信、code 重放、上游超时及平台配置错误。
-- 验证票据过期/重放、伪造用户 ID、跨组织/跨应用绑定、非近期会话、冲突与并发绑定。
-- 验证微信登录执行停用、MFA 等策略，并获得可刷新、可撤销的 Casdoor Token。
-- HarmonyOS 在目标系统与微信客户端单独验收，通过后开放微信入口。
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","refreshToken":"<当前 refreshToken>"}
+```
 
-### 发布门槛
+不要求 Access Token。成功返回第 2 节格式的**新** Access Token 和 Refresh Token；客户端应一次性替换安全存储中的两者。单个会话的刷新请求要串行执行，旧 Refresh Token 不应重复提交。失败或会话失效时返回 HTTP 401、`SESSION_EXPIRED`，引导用户重新登录。移动端 Token 必须使用此接口刷新，不能调用旧 OAuth 刷新接口。
 
-- 密码、验证码、微信 code、绑定票据和 Token 在请求日志、响应日志、审计、埋点及崩溃上报中脱敏。
-- 使用 HTTPS，秘密仅保留在认证中心。
-- 三端协议一致，新接口测试及旧登录、OAuth/OIDC 回归通过。
-- 提供配置、接口示例、错误码、数据库迁移与回滚说明。
-- 实现及联调完成后再将本文的“待实施”更新为实际完成状态。
+### 7.3 退出当前设备
 
-## 11. 本地核查依据
+`POST https://jarwin.aigjy.com/api/mobile/auth/logout`
 
-- `routers/router.go`：现有认证、验证码、Token 和发现接口。
-- `controllers/token.go`、`object/token_oauth.go`：grant 分发、密码认证与签发。
-- `form/verification.go`、`controllers/verification.go`：验证码发送字段及校验。
-- `object/token_verification_code.go`：验证码认证、注册条件和 MFA 限制。
-- `object/token_oauth_util.go`：刷新、应用归属校验与撤销。
-- `controllers/account.go`：用户信息。
-- `authz/authz.go`、`routers/`：授权及过滤链。
+```json
+{"clientId":"b57b8f375cb55c5498423212be543d0f","refreshToken":"<当前 refreshToken>"}
+```
 
-平台 SDK 与生产部署能力不在本次文档核查范围，实施时另行验证。本方案不再采用其他业务系统代理登录并签发业务 Token 的架构。
+成功返回 `{"code":"OK","data":{"loggedOut":true}}`。接口对已失效或不存在的会话凭据也按幂等退出处理。客户端随后清除本机保存的 Token。退出只针对该会话，不默认退出其他设备；服务端使用原会话保存的设备标识，无需请求体再传 `deviceId`。业务 API 若按第 8 节查询 Redis，有效记录删除后即可拒绝旧 Access Token；已建立的 IM 长连接仍须自行复核登录态或处理撤销事件。
 
+## 8. Redis 登录态与业务系统校验
+
+服务端启用 `mobileAccessRedisEnabled = true` 后，为这些移动端接口签发的每个有效 Access Token 写入 Redis；刷新时撤销旧记录并发布新记录，退出或撤销时删除对应记录。Web/OIDC 原有 Token 不会自动写入这个命名空间。业务系统使用独立的只读 Redis 连接，并保留自己的业务 Redis 连接。
+
+业务系统收到 `Authorization: Bearer <accessToken>`，计算**完整 Token 字符串**的 SHA-256 小写十六进制摘要，读取 `casdoor:mobile:access:v1:<sha256(accessToken)>`。记录 JSON 包含 `userId`、`organization`、`clientId`、`scope`、`roles`、`permissions`、`deviceId`、`deviceType`、`sessionId`、`expiresAt`。只有 key 存在、记录字段符合预期且 `expiresAt` 未过期时才接受；Redis 不可用或记录缺失时拒绝请求。`openid profile` 不代表 IM 或其他业务权限，业务系统仍须按自己的用户映射和资源权限进行判断。不要把请求中另传的 `userId`、`deviceId` 当作可信身份信息。
+
+`maxActiveTokensPerDevice` 的服务端配置示例（实际值由服务端按业务策略设置）：
+
+```ini
+mobileAccessRedisEnabled = true
+mobileAuthApplications = {"b57b8f375cb55c5498423212be543d0f":{"scope":"openid profile","maxActiveTokensPerDevice":1}}
+```
+
+配置为 `1` 只是示例，不表示当前环境已经采用单 Token 策略。服务端还需配置 `redisEndpoint` 并完成 `mobile_session.device_id`、`mobile_session.device_type` 增量迁移，详见 [部署与校验契约](docs/mobile-redis-access.md)。当前仓库配置样例仍为 `mobileAccessRedisEnabled = false`，以实际部署配置为准。PrivChat 目前尚未实现直接读取上述 Redis 记录；移动端接入 PrivChat 前应先完成它的认证适配。
+
+## 9. 错误码与客户端处理
+
+| HTTP | `code` 示例 | 客户端处理 |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST`、`INVALID_PHONE`、`INVALID_PLATFORM` | 检查必填字段、手机号及平台值 |
+| 400 | `INVALID_DEVICE` | 检查设备标识是否缺失或超长，以及设备类型长度 |
+| 401 | `INVALID_CREDENTIALS`、`INVALID_VERIFICATION_CODE` | 提示凭证错误，不要自动重试 |
+| 401 | `SESSION_EXPIRED` | 清理会话并重新登录；受保护业务请求最多串行刷新一次 |
+| 401 | `RECENT_LOGIN_REQUIRED` | 重新完成密码或短信登录后绑定 |
+| 403 | `APPLICATION_NOT_ALLOWED`、`SIGNIN_NOT_ALLOWED` | 核对 Client ID 与服务端应用配置 |
+| 403 | `ACCOUNT_DISABLED`、`MFA_REQUIRED`、`PASSWORD_CHANGE_REQUIRED` | 引导用户走现有认证中心处理流程 |
+| 403 | `CAPTCHA_REQUIRED` | 获取图形验证码挑战后重新提交 |
+| 409 | `BIND_REQUIRED` | 保存票据，完成已有账号登录及绑定 |
+| 409 | `BIND_CONFLICT`、`BIND_TICKET_EXPIRED` | 提示冲突或重新获取微信 code |
+| 429 | `TOO_MANY_ATTEMPTS`、`SEND_NOT_ALLOWED` | 停止重复请求，稍后再试 |
+| 502/503 | `WECHAT_NOT_AVAILABLE`、`SMS_NOT_AVAILABLE`、`SESSION_NOT_AVAILABLE` | 提示服务暂不可用，联系服务端 |
+
+另外可能返回 HTTP 413 `REQUEST_TOO_LARGE`、415 `INVALID_CONTENT_TYPE`、500 `INTERNAL_ERROR`。不要向用户展示原始英文 `message`；由客户端按 `code` 映射文案。
+
+## 10. 推荐联调顺序
+
+1. 生成并保存安装实例的 UUID v4；用 `clientId`、`deviceId`、`deviceType` 和 `organization_hn` 下的联调账号执行密码登录，确认得到两种 Token。测试账号密码由服务端负责人单独提供，不写入应用代码或接口文档。
+2. 带 Access Token 调用 `me`，核对 `user.id`、组织和用户名。
+3. 用 Refresh Token 调用 `token/refresh`，保存新的两个 Token；再次调用 `me`。若业务端已接入 Redis 校验，还应确认旧 Access Token 不再被接受、新 Token 可用。
+4. 用最新 Refresh Token 调用 `logout`，清除本机 Token。
+5. 在移动端输入短信 code 完成验证码登录联调；微信 Provider 和三端 SDK 配好后联调已绑定登录、首次绑定及真机回调。
+
+客户端统一维护一套会话状态。启动后从安全存储恢复 Token；受保护业务请求遇到会话失效时串行刷新并只重试一次。刷新失败则清空本机会话并展示登录页。网页 SSO 仍走 Casdoor 标准 OAuth/OIDC，与这些 JSON 接口分开。

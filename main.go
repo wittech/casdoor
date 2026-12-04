@@ -68,6 +68,7 @@ func runServer() {
 
 	object.InitDb()
 	object.InitSetting()
+	object.InitMobileAccessRedis()
 
 	// Handle export command
 	if object.ShouldExportData() {

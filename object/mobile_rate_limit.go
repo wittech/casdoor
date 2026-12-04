@@ -28,7 +28,7 @@ type MobileRateLimit struct {
 }
 
 func MobileCheckRateLimit(clientId, path, ip string) error {
-	if _, _, err := GetMobileApplication(clientId); err != nil {
+	if _, err := GetMobileAuthConfig(clientId); err != nil {
 		return err
 	}
 	limit := 30
@@ -39,7 +39,7 @@ func MobileCheckRateLimit(clientId, path, ip string) error {
 }
 
 func mobileRateLimit(clientId, path, ip string, now int64, limit int) error {
-	return mobileRateLimitWindow(clientId, path, ip, now, limit, 60)
+	return mobileRedisRateLimit(clientId, path, ip, now, limit, 60)
 }
 
 func mobileRateLimitWindow(clientId, path, subject string, now int64, limit int, window int64) error {

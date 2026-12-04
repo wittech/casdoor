@@ -30,8 +30,9 @@ import (
 const mobileGrantPrefix = "urn:casdoor:mobile:"
 
 type MobileAuthConfig struct {
-	Scope           string            `json:"scope"`
-	WechatProviders map[string]string `json:"wechatProviders"`
+	Scope                    string            `json:"scope"`
+	WechatProviders          map[string]string `json:"wechatProviders"`
+	MaxActiveTokensPerDevice int               `json:"maxActiveTokensPerDevice"`
 }
 
 type MobileAuthError struct {
@@ -60,6 +61,8 @@ type MobileSession struct {
 	AuthTime   int64
 	AuthMethod string `xorm:"varchar(30)"`
 	State      string `xorm:"varchar(20)"`
+	DeviceId   string `xorm:"varchar(100)"`
+	DeviceType string `xorm:"varchar(20)"`
 }
 
 type MobileUser struct {
@@ -82,13 +85,9 @@ func mobileUser(user *User) *MobileUser {
 }
 
 func GetMobileApplication(clientId string) (*Application, *MobileAuthConfig, error) {
-	configs := map[string]*MobileAuthConfig{}
-	if err := json.Unmarshal([]byte(conf.GetConfigString("mobileAuthApplications")), &configs); err != nil {
-		return nil, nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
-	}
-	cfg := configs[clientId]
-	if clientId == "" || cfg == nil {
-		return nil, nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
+	cfg, err := GetMobileAuthConfig(clientId)
+	if err != nil {
+		return nil, nil, err
 	}
 	app, err := GetApplicationByClientId(clientId)
 	if err != nil {
@@ -113,6 +112,21 @@ func GetMobileApplication(clientId string) (*Application, *MobileAuthConfig, err
 		return nil, nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
 	}
 	return &copyApp, cfg, nil
+}
+
+func GetMobileAuthConfig(clientId string) (*MobileAuthConfig, error) {
+	configs := map[string]*MobileAuthConfig{}
+	if err := json.Unmarshal([]byte(conf.GetConfigString("mobileAuthApplications")), &configs); err != nil {
+		return nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
+	}
+	cfg := configs[clientId]
+	if clientId == "" || cfg == nil {
+		return nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
+	}
+	if cfg.MaxActiveTokensPerDevice < 0 || cfg.MaxActiveTokensPerDevice > 20 {
+		return nil, mobileError(http.StatusForbidden, "APPLICATION_NOT_ALLOWED")
+	}
+	return cfg, nil
 }
 
 func mobilePolicy(app *Application, user *User, ip, lang string) error {
@@ -212,7 +226,7 @@ func MobileSendCode(req *form.MobileAuthRequest, ip, lang string) (interface{}, 
 	if result["retryAfter"] <= 0 {
 		result["retryAfter"] = 60
 	}
-	if err = mobileRateLimitWindow(app.ClientId, "phone-send", phone, time.Now().Unix(), 1, int64(result["retryAfter"])); err != nil {
+	if err = mobileRedisRateLimit(app.ClientId, "phone-send", phone, time.Now().Unix(), 1, int64(result["retryAfter"])); err != nil {
 		return nil, err
 	}
 	// Existing-person-only enrollment. Unknown and ineligible accounts get the
@@ -239,6 +253,9 @@ func MobileSendCode(req *form.MobileAuthRequest, ip, lang string) (interface{}, 
 func MobileLogin(req *form.MobileAuthRequest, method, host, ip, lang string) (*MobileTokens, error) {
 	app, cfg, err := GetMobileApplication(req.ClientId)
 	if err != nil {
+		return nil, err
+	}
+	if err = validateMobileDevice(req, cfg); err != nil {
 		return nil, err
 	}
 	var user *User
@@ -321,24 +338,54 @@ func MobileLogin(req *form.MobileAuthRequest, method, host, ip, lang string) (*M
 	if tokenErr != nil {
 		return nil, mobileError(503, "SESSION_NOT_AVAILABLE")
 	}
-	return registerMobileToken(app, user, token, method)
+	return registerMobileToken(app, user, token, method, req, cfg)
 }
 
-func registerMobileToken(app *Application, user *User, token *Token, method string) (*MobileTokens, error) {
+func registerMobileToken(app *Application, user *User, token *Token, method string, req *form.MobileAuthRequest, cfg *MobileAuthConfig) (*MobileTokens, error) {
 	if token.RefreshToken == "" {
 		_, _ = ExpireToken(token)
 		return nil, mobileError(503, "SESSION_NOT_AVAILABLE")
 	}
-	token.GrantType = mobileGrantPrefix + method
-	_, err := ormer.Engine.Where("owner = ? AND name = ?", token.Owner, token.Name).Cols("grant_type").Update(token)
-	if err == nil {
-		_, err = ormer.Engine.Insert(&MobileSession{Id: util.GenerateId(), TokenName: token.Name, TokenOwner: token.Owner, RefreshHash: getTokenHash(token.RefreshToken), ClientId: app.ClientId, UserId: user.Id, AuthTime: time.Now().Unix(), AuthMethod: method, State: "active"})
-	}
-	if err != nil {
+	deviceId := strings.TrimSpace(req.DeviceId)
+	if err := validateMobileDevice(req, cfg); err != nil {
 		_, _ = ExpireToken(token)
 		return nil, err
 	}
+	if deviceId == "" {
+		deviceId = util.GenerateId()
+	}
+	deviceType := strings.TrimSpace(req.DeviceType)
+	if deviceType == "" {
+		deviceType = strings.TrimSpace(req.Platform)
+	}
+	if deviceType == "" {
+		deviceType = "unknown"
+	}
+	token.GrantType = mobileGrantPrefix + method
+	session := &MobileSession{Id: util.GenerateId(), TokenName: token.Name, TokenOwner: token.Owner, RefreshHash: getTokenHash(token.RefreshToken), ClientId: app.ClientId, UserId: user.Id, AuthTime: time.Now().Unix(), AuthMethod: method, State: "active", DeviceId: deviceId, DeviceType: deviceType}
+	_, err := ormer.Engine.Where("owner = ? AND name = ?", token.Owner, token.Name).Cols("grant_type").Update(token)
+	if err == nil {
+		_, err = ormer.Engine.Insert(session)
+	}
+	if err == nil {
+		err = publishMobileAccess(token, app, user, session, cfg.MaxActiveTokensPerDevice)
+	}
+	if err != nil {
+		_, _ = ExpireToken(token)
+		_, _ = ormer.Engine.ID(session.Id).Cols("state").Update(&MobileSession{State: "revoked"})
+		return nil, err
+	}
 	return &MobileTokens{token.AccessToken, token.RefreshToken, token.TokenType, token.ExpiresIn, mobileUser(user)}, nil
+}
+
+func validateMobileDevice(req *form.MobileAuthRequest, cfg *MobileAuthConfig) error {
+	if len(strings.TrimSpace(req.DeviceId)) > 100 || len(req.DeviceType) > 20 || (cfg.MaxActiveTokensPerDevice > 0 && strings.TrimSpace(req.DeviceId) == "") {
+		return mobileError(400, "INVALID_DEVICE")
+	}
+	if cfg.MaxActiveTokensPerDevice > 0 && mobileAccessRedis == nil {
+		return mobileError(503, "SESSION_NOT_AVAILABLE")
+	}
+	return nil
 }
 
 func mobileSessionForToken(token *Token) (*MobileSession, error) {
@@ -406,7 +453,7 @@ func claimMobileSession(s *MobileSession, state string) (bool, error) {
 }
 
 func MobileRefresh(req *form.MobileAuthRequest, host, ip, lang string) (*MobileTokens, error) {
-	app, _, err := GetMobileApplication(req.ClientId)
+	app, cfg, err := GetMobileApplication(req.ClientId)
 	if err != nil {
 		return nil, err
 	}
@@ -422,6 +469,9 @@ func MobileRefresh(req *form.MobileAuthRequest, host, ip, lang string) (*MobileT
 		return nil, err
 	}
 	if s.ClientId != req.ClientId || token.Owner != app.Owner || token.Application != app.Name || token.Organization != app.Organization {
+		return nil, mobileError(401, "SESSION_EXPIRED")
+	}
+	if cfg.MaxActiveTokensPerDevice > 0 && s.DeviceId == "" {
 		return nil, mobileError(401, "SESSION_EXPIRED")
 	}
 	user, err := GetUserByUserId(app.Organization, s.UserId)
@@ -468,6 +518,16 @@ func MobileRefresh(req *form.MobileAuthRequest, host, ip, lang string) (*MobileT
 		}
 		return nil, mobileError(401, "SESSION_EXPIRED")
 	}
+	if err = ExtendUserWithRolesAndPermissions(user); err != nil {
+		_, _ = ExpireToken(newToken)
+		_, _ = ormer.Engine.ID(s.Id).Cols("state").Update(&MobileSession{State: "revoked"})
+		return nil, err
+	}
+	if err = publishMobileAccess(newToken, app, user, s, cfg.MaxActiveTokensPerDevice); err != nil {
+		_, _ = ExpireToken(newToken)
+		_, _ = ormer.Engine.ID(s.Id).Cols("state").Update(&MobileSession{State: "revoked"})
+		return nil, err
+	}
 	return &MobileTokens{wrapper.AccessToken, wrapper.RefreshToken, wrapper.TokenType, wrapper.ExpiresIn, mobileUser(user)}, nil
 }
 
@@ -480,6 +540,13 @@ func MobileLogout(req *form.MobileAuthRequest) error {
 	// refresh. Logout must still revoke that in-flight session in this window.
 	ok, err := ormer.Engine.Where("refresh_hash = ? AND client_id = ?", getTokenHash(req.RefreshToken), req.ClientId).Get(s)
 	if err != nil || !ok {
+		return err
+	}
+	oldToken, err := getToken(s.TokenOwner, s.TokenName)
+	if err != nil {
+		return err
+	}
+	if err = revokeMobileAccess(oldToken); err != nil {
 		return err
 	}
 	_, err = ormer.Engine.Where("id = ?", s.Id).Cols("state").Update(&MobileSession{State: "revoked"})

@@ -4,6 +4,8 @@
 
 ## 启用与数据库
 
+2026-12-03 升级补充：上游默认存储 Provider 功能新增了 `setting.default_storage_provider varchar(100)`。当前数据库已通过 [增量迁移](migrations/setting-default-storage-postgres.sql) 补齐，并验证所有 Setting 字段可查询、提交后的字段结构正确。其他旧库升级时也需执行该脚本；否则关闭自动同步的实例会在 `InitSetting()` 启动阶段报缺列错误。数据库补齐后重启现有容器即可，不需要为此重新构建镜像。
+
 默认关闭。在 `conf/app.conf` 中配置以下一行，或设置同名环境变量（也支持 `mobileAuthApplications_FILE`）：
 
 ```ini

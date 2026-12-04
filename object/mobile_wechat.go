@@ -138,6 +138,9 @@ func MobileWechatLogin(ctx context.Context, req *form.MobileAuthRequest, host, i
 	if err != nil {
 		return nil, err
 	}
+	if err = validateMobileDevice(req, cfg); err != nil {
+		return nil, err
+	}
 	provider, err := mobileWechatProvider(app, cfg, req.Platform)
 	if err != nil {
 		return nil, err
@@ -176,7 +179,7 @@ func MobileWechatLogin(ctx context.Context, req *form.MobileAuthRequest, host, i
 	if tokenErr != nil {
 		return nil, mobileError(503, "SESSION_NOT_AVAILABLE")
 	}
-	return registerMobileToken(app, user, token, "wechat")
+	return registerMobileToken(app, user, token, "wechat", req, cfg)
 }
 
 func MobileWechatBind(req *form.MobileAuthRequest, accessToken, ip, lang string) error {

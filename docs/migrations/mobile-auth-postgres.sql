@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS public.mobile_session (
     casdoor_user_id varchar(100),
     auth_time bigint,
     auth_method varchar(30),
-    state varchar(20)
+    state varchar(20),
+    device_id varchar(100),
+    device_type varchar(20)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "UQE_mobile_session_token_name" ON public.mobile_session(token_name);
 CREATE UNIQUE INDEX IF NOT EXISTS "UQE_mobile_session_refresh_hash" ON public.mobile_session(refresh_hash);
